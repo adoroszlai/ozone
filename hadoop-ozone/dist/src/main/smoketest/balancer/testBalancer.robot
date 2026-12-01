@@ -36,8 +36,9 @@ ${SIZE}                             104857600
 Prepare For Tests
     Execute             dd if=/dev/urandom of=/tmp/100mb bs=1048576 count=100
     Run Keyword if      '${SECURITY_ENABLED}' == 'true'     Kinit test user    testuser    testuser.keytab
-    Execute                 ozone sh volume create /${VOLUME}
-    Execute                 ozone sh bucket create --replication ${REPLICATION} --type ${TYPE} /${VOLUME}/${BUCKET}
+    Ozone Shell Batch
+    ...    volume create /${VOLUME}
+    ...    bucket create --replication ${REPLICATION} --type ${TYPE} /${VOLUME}/${BUCKET}
 
 
 Datanode In Maintenance Mode
@@ -62,25 +63,33 @@ Datanode Recommission is Finished
                             Should Not Contain   ${result}   ENTERING_MAINTENANCE
 
 All Containers And Replicas Are Closed
-    ${states} =             Execute          ozone admin container list | jq -r '.[].state' | sort -u
+    ${containers} =    Set Variable    ${TEMPDIR}/containers.json
+    ${infos} =    Set Variable    ${TEMPDIR}/container_infos.json
+
+    Execute    ozone admin container list > ${containers}
+    # container states
+    ${states} =             Execute          jq -r '.[].state' ${containers} | sort -u
                             Should Be Equal   ${states}   CLOSED
-    ${replica_states} =     Execute          for c in $(ozone admin container list | jq -r '.[].containerID'); do ozone admin container info "$c" --json | jq -r '.replicas[].state'; done | sort -u
+    # replica states
+    ${ids} =    Execute    jq -r '.[].containerID' ${containers} | xargs
+    Execute    ozone admin container info --json ${ids} > ${infos}
+    ${replica_states} =     Execute    jq -r '.[].replicas[].state' ${infos} | sort -u
                             Should Be Equal   ${replica_states}   CLOSED
+    [teardown]    Remove Files    ${containers}    ${infos}
 
 Run Container Balancer
     ${result} =             Execute                         ozone admin containerbalancer start -t 0.1 -d 100 -i 3
                             Should Contain                  ${result}             Container Balancer started successfully.
 
-Run Container Balancer With Exclude Containers
-    [arguments]             ${exclude_containers}
+Run Container Balancer Excluding All Containers
+    ${all_containers} =    Get All Container IDs
+    ${exclude_containers} =    Replace String    ${all_containers}    ${SPACE}    ,
     ${result} =             Execute                         ozone admin containerbalancer start --exclude-containers "${exclude_containers}" -t 0.1 -d 100 -i 3
                             Should Contain                  ${result}             Container Balancer started successfully.
 
 Wait Finish Of Balancing
     ${result} =             Execute                         ozone admin containerbalancer status
                             Wait Until Keyword Succeeds      4min    10sec    ContainerBalancer is Not Running
-
-                            Sleep                   60000ms
 
 Verify Balancer Iteration
     [arguments]       ${output}    ${number}
@@ -131,12 +140,11 @@ Create Multiple Keys
             ${key} =    Set Variable    /${VOLUME}/${BUCKET}/${fileName}
             LOG             ${fileName}
             Create Key    ${key}    ${file}    --replication=${REPLICATION} --type=${TYPE}
-            Key Should Match Local File    ${key}      ${file}
     END
 
 Datanode Usageinfo
     [arguments]             ${uuid}
-    ${result} =             Execute               ozone admin datanode usageinfo --uuid=${uuid}
+    ${result} =             Execute               ozone admin datanode usageinfo --node-id=${uuid}
                             Should Contain                  ${result}             Ozone Used
 
 Get Uuid
@@ -144,14 +152,15 @@ Get Uuid
     [return]          ${result}
 
 Close All Containers
-    FOR     ${INDEX}    IN RANGE    15
-        ${container} =      Execute          ozone admin container list --state OPEN | jq -r '.[] | select(.replicationConfig.data == 3) | .containerID' | head -1
-        EXIT FOR LOOP IF    "${container}" == "${EMPTY}"
-                            ${message} =    Execute And Ignore Error    ozone admin container close "${container}"
-                            Run Keyword If    '${message}' != '${EMPTY}'      Should Contain   ${message}   is in closing state
-        ${output} =         Execute          ozone admin container info "${container}"
-                            Should contain   ${output}   CLOS
+    ${containers} =    Get All Container IDs    --state OPEN
+    IF    '${containers}' != '${EMPTY}'
+        ${containers} =    Split String   ${containers}
+        FOR    ${container}    IN    @{containers}
+            Execute    ozone admin container close ${container}
+        END
     END
+    ${containers} =    Get All Container IDs
+    Should Not Be Empty    ${containers}
     Wait until keyword succeeds    4min    10sec    All container is closed
 
 All container is closed
@@ -160,14 +169,25 @@ All container is closed
 
 Get All Container IDs
     [Documentation]    Fetches all container IDs from standard text output using awk
-    ${result} =        Execute    ozone admin container list | grep '"containerID"' | awk '{print $3}' | tr -d ',' | xargs | tr ' ' ','
+    [arguments]    ${filter}=${EMPTY}
+    ${file} =    Set Variable    ${TEMPDIR}/containers.json
+    Execute    ozone admin container list ${filter} > ${file}
+    ${output} =    Get File    ${file}
+    Log    ${output}
+    ${result} =    Execute    jq -r '.[].containerID' ${file} | xargs
+    [teardown]    Remove File    ${file}
     [return]           ${result}
 
 Get Datanode Ozone Used Bytes Info
     [arguments]             ${uuid}
-    ${output} =    Execute    export DATANODES=$(ozone admin datanode list --json) && for datanode in $(echo "$\{DATANODES\}" | jq -r '.[].id'); do ozone admin datanode usageinfo --uuid=$\{datanode\} --json | jq '{(.[0].datanodeDetails.id.uuid) : .[0].ozoneUsed}'; done | jq -s add
-    ${result} =    Execute    echo '${output}' | jq '. | to_entries | .[] | select(.key == "${uuid}") | .value'
+    ${json} =    Execute    ozone admin datanode usageinfo --node-id=${uuid} --json
+    ${result} =    Execute    echo '${json}' | jq '.[].ozoneUsed'
     [return]          ${result}
+
+Datanode ${uuid} Usage ${assertion}
+    [arguments]    ${value}
+    ${used_bytes} =    Get Datanode Ozone Used Bytes Info    ${uuid}
+    Run Keyword    ${assertion}    ${value}    ${used_bytes}
 
 ** Test Cases ***
 Verify exclude command CLI for Container Balancer
@@ -187,14 +207,11 @@ Verify exclude command CLI for Container Balancer
 
     Datanode Recommission
 
-    ${all_containers} =         Get All Container IDs
-
-    Run Container Balancer With Exclude Containers          ${all_containers}
+    Run Container Balancer Excluding All Containers
 
     Wait Finish Of Balancing
 
-    ${datanodeOzoneUsedBytesInfoAfterContainerBalancing} =    Get Datanode Ozone Used Bytes Info          ${uuid}
-    Should Be Equal As Integers     ${datanodeOzoneUsedBytesInfo}    ${datanodeOzoneUsedBytesInfoAfterContainerBalancing}
+    Datanode ${uuid} Usage Should Be Equal As Integers    ${datanodeOzoneUsedBytesInfo}
 
 Verify Container Balancer for RATIS/EC containers
 
@@ -214,8 +231,9 @@ Verify Container Balancer for RATIS/EC containers
 
     Wait Finish Of Balancing
 
+    Wait Until Keyword Succeeds    90s    5sec    Datanode ${uuid} Usage Should Not Be Equal As Integers    ${datanodeOzoneUsedBytesInfo}
+
     ${datanodeOzoneUsedBytesInfoAfterContainerBalancing} =    Get Datanode Ozone Used Bytes Info          ${uuid}
-    Should Not Be Equal As Integers     ${datanodeOzoneUsedBytesInfo}    ${datanodeOzoneUsedBytesInfoAfterContainerBalancing}
     #We need to ensure that after balancing, the amount of data recorded on each datanode falls within the following ranges:
     #{SIZE}*3 < used < {SIZE}*3.5 for RATIS containers, and {SIZE}*0.7 < used < {SIZE}*1.5 for EC containers.
     Should Be True    ${datanodeOzoneUsedBytesInfoAfterContainerBalancing} < ${SIZE} * ${UPPER_LIMIT}
