@@ -42,25 +42,26 @@ Prepare For Tests
 
 
 Datanode In Maintenance Mode
+    ${uuid} =    Get Uuid
     ${result} =             Execute                         ozone admin datanode maintenance ${HOST}
                             Should Contain                  ${result}             Entering maintenance mode on datanode
-    ${result} =             Execute                         ozone admin datanode list | grep "Operational State:*"
-                            Wait Until Keyword Succeeds      30sec   5sec    Should contain   ${result}   ENTERING_MAINTENANCE
-                            Wait Until Keyword Succeeds      3min    10sec   Related pipelines are closed
+    Wait Until Keyword Succeeds      30sec   5sec    Datanode ${uuid} State Is MAINTENANCE
+    Wait Until Keyword Succeeds      3min    10sec   Related pipelines are closed
+    RETURN    ${uuid}
 
 Related pipelines are closed
     ${result} =         Execute          ozone admin datanode list | awk -v RS= '{$1=$1}1'|grep MAINT | sed -e 's/^.*pipelines: \\(.*\\)$/\\1/'
                         Should Contain Any   ${result}   CLOSED   No related pipelines or the node is not in Healthy state.
 
-Datanode Recommission
+Datanode Recommission ${uuid}
     ${result} =             Execute                         ozone admin datanode recommission ${HOST}
                             Should Contain                  ${result}             Started recommissioning datanode
-                            Wait Until Keyword Succeeds      1min    10sec    Datanode Recommission is Finished
-                            Wait Until Keyword Succeeds      5min    10sec    All Containers And Replicas Are Closed
+                            Wait Until Keyword Succeeds      2min    5sec    Datanode ${uuid} State Is IN_SERVICE
+                            Wait Until Keyword Succeeds      5min    5sec    All Containers And Replicas Are Closed
 
-Datanode Recommission is Finished
-    ${result} =             Execute                         ozone admin datanode list | grep "Operational State:*"
-                            Should Not Contain   ${result}   ENTERING_MAINTENANCE
+Datanode ${uuid} State Is ${state}
+    ${result} =    Execute    ozone admin datanode list --node-id ${uuid}
+    Should Contain    ${result}    ${state}
 
 All Containers And Replicas Are Closed
     ${containers} =    Set Variable    ${TEMPDIR}/containers.json
@@ -193,9 +194,8 @@ Datanode ${uuid} Usage ${assertion}
 Verify exclude command CLI for Container Balancer
     Prepare For Tests
 
-    Datanode In Maintenance Mode
+    ${uuid} =    Datanode In Maintenance Mode
 
-    ${uuid} =                   Get Uuid
     Datanode Usageinfo          ${uuid}
 
     Create Multiple Keys          3
@@ -205,7 +205,7 @@ Verify exclude command CLI for Container Balancer
     ${datanodeOzoneUsedBytesInfo} =    Get Datanode Ozone Used Bytes Info          ${uuid}
     Should Be True    ${datanodeOzoneUsedBytesInfo} < ${SIZE}
 
-    Datanode Recommission
+    Datanode Recommission ${uuid}
 
     Run Container Balancer Excluding All Containers
 
