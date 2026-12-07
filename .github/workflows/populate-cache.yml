@@ -71,9 +71,9 @@ jobs:
         id: versions
         run: |
           source hadoop-ozone/dev-support/checks/_lib.sh
-          HADOOP_VERSION=$(get_version hadoop)
+          HADOOP_VERSION=3.5.0
           echo "HADOOP_VERSION=$HADOOP_VERSION" >> $GITHUB_ENV
-          RANGER_VERSION=$(get_version ranger)
+          RANGER_VERSION=2.8.0
           echo "RANGER_VERSION=$RANGER_VERSION" >> $GITHUB_ENV
 
       - name: Restore Hadoop AWS dependencies
@@ -107,13 +107,15 @@ jobs:
         with:
           path: ~/.cache/ozone
           key: hadoop-${{ env.HADOOP_VERSION }}
-          retention-days: 90
+          retention-days: 1
 
       - name: Fetch Hadoop AWS dependencies
         if: steps.restore-hadoop-deps.outputs.stash-hit != 'true'
         run: |
           # create custom local repo dir for Hadoop AWS dependencies
           mkdir -p ~/.cache/ozone/maven-repo
+          touch ~/.cache/ozone/maven-repo/TESTING
+          exit 0 # skip in test
           bash hadoop-ozone/dist/src/main/compose/ozone/test-s3a.sh
         env:
           BUILD_ONLY: true
@@ -124,7 +126,7 @@ jobs:
         with:
           path: ~/.cache/ozone/maven-repo
           key: hadoop-${{ env.HADOOP_VERSION }}-deps
-          retention-days: 90
+          retention-days: 1
 
       - name: Restore Ranger
         id: restore-ranger
@@ -150,7 +152,7 @@ jobs:
         with:
           path: ~/.cache/ozone
           key: ranger-${{ env.RANGER_VERSION }}
-          retention-days: 90
+          retention-days: 1
 
       - name: Delete Ozone jars from repo
         if: steps.restore-cache.outputs.cache-hit != 'true'
