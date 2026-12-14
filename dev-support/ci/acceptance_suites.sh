@@ -24,9 +24,12 @@ SLOW_SUITES="
 xcompat/test-new.sh
 upgrade/test.sh
 ozone/test.sh
-ozonesecure/test-ec.sh
-ozonesecure-ha/test-s3a.sh
 ozonesecure/test.sh
+ozonesecure/test-ec.sh
+ozonesecure-ha/test-haproxy-s3g.sh
+ozonesecure-ha/test-s3a.sh
+ozonesecure-ha/test-sts.sh
+ozone/test-s3a.sh
 "
 
 cd hadoop-ozone/dist/src/main/compose
